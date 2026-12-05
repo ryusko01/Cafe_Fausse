@@ -7,7 +7,7 @@ from pathlib import Path
 from flask import Flask, jsonify, render_template, request, send_from_directory
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 
 db = SQLAlchemy()
@@ -180,8 +180,21 @@ def create_app(test_config=None):
     )
     if test_config:
         app.config.update(test_config)
+    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite:"):
+        engine_options = dict(app.config.get("SQLALCHEMY_ENGINE_OPTIONS", {}))
+        connect_args = dict(engine_options.get("connect_args", {}))
+        connect_args.setdefault("timeout", 30)
+        engine_options["connect_args"] = connect_args
+        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options
     db.init_app(app)
     with app.app_context():
+        if (
+            db.engine.dialect.name == "sqlite"
+            and db.engine.url.database not in (None, "", ":memory:")
+        ):
+            with db.engine.connect() as connection:
+                connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+                connection.commit()
         _migrate_legacy_sqlite_schema()
         db.create_all()
 
@@ -299,6 +312,15 @@ def create_app(test_config=None):
             return (
                 jsonify(error="That time was just booked. Please choose another."),
                 409,
+            )
+        except OperationalError:
+            db.session.rollback()
+            app.logger.exception("Database operation failed while saving a reservation.")
+            return (
+                jsonify(
+                    error="We couldn’t save your reservation just now. Please try again."
+                ),
+                503,
             )
 
         return (

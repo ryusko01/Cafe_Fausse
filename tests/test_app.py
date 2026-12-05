@@ -3,8 +3,10 @@ import tempfile
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from app import Customer, Reservation, create_app, db
+from sqlalchemy.exc import OperationalError
 
 
 class ReservationDatabaseTests(unittest.TestCase):
@@ -102,6 +104,19 @@ class ReservationDatabaseTests(unittest.TestCase):
             slot for slot in availability.json["slots"] if slot["time"] == "19:00"
         )
         self.assertEqual(seven_pm["remaining"], 28)
+
+    def test_database_lock_returns_retryable_response(self):
+        with patch.object(
+            db.session,
+            "commit",
+            side_effect=OperationalError("INSERT", {}, RuntimeError("database is locked")),
+        ):
+            response = self.client.post("/api/reservations", json=self.payload())
+
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("Please try again", response.json["error"])
+        self.assertEqual(Customer.query.count(), 0)
+        self.assertEqual(Reservation.query.count(), 0)
 
     def test_legacy_sqlite_records_are_migrated(self):
         db.session.remove()

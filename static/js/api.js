@@ -1,9 +1,22 @@
 window.CafeApi = {
   async request(path, options = {}) {
-    const response = await fetch(path, {
-      ...options,
-      headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    });
+    let response;
+    try {
+      response = await fetch(path, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.headers || {}),
+        },
+      });
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new Error(
+          "We’re having trouble connecting to reservations. Please try again shortly."
+        );
+      }
+      throw error;
+    }
     const body = await response.text();
     let payload = {};
     if (body.trim()) {
